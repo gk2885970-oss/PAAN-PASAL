@@ -212,3 +212,43 @@ export async function cloudSaveSettings(settings: AppSettings): Promise<void> {
   );
   if (error) throw new Error(error.message);
 }
+
+/**
+ * Safe first sync:
+ * If cloud has no customers or transactions, upload local data first.
+ * Otherwise, download cloud data.
+ */
+export async function syncCloudSafely(): Promise<void> {
+  const supabase = getSupabase();
+
+  const [cloudCustomers, cloudTransactions, localCustomers, localTransactions] =
+    await Promise.all([
+      supabase.from('customers').select('id', { count: 'exact', head: true }),
+      supabase.from('transactions').select('id', { count: 'exact', head: true }),
+      getAllCustomers(),
+      getAllTransactions()
+    ]);
+
+  if (cloudCustomers.error) {
+    throw new Error(cloudCustomers.error.message);
+  }
+
+  if (cloudTransactions.error) {
+    throw new Error(cloudTransactions.error.message);
+  }
+
+  const cloudIsEmpty =
+    (cloudCustomers.count ?? 0) === 0 &&
+    (cloudTransactions.count ?? 0) === 0;
+
+  const localHasData =
+    localCustomers.length > 0 || localTransactions.length > 0;
+
+  // First migration: preserve and upload existing local records.
+  if (cloudIsEmpty && localHasData) {
+    await pushToCloud();
+  }
+
+  // After migration, load cloud data into local IndexedDB.
+  await pullFromCloud();
+}
